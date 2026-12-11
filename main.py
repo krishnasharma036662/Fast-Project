@@ -1,156 +1,213 @@
-from fastapi import FastAPI, Path, HTTPException, Query
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, computed_field
-from typing import Annotated, Literal, Optional
+from fastapi import FastAPI, HTTPException, Path, Query
+from pydantic1 import BaseModel, field_validator, computed_field, Field, EmailStr
+from fastapi.middleware.cors import CORSMiddleware
 import json
+
 app = FastAPI()
 
-def load_data():
-    with open('patients.json',"r") as file:
-     data = json.load(file)
-    return data
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True, #allow cookies,
+    allow_headers=["*"], #Authorization allow
+    allow_methods=["*"]
+)
 
-class Patient(BaseModel):
-
-    id: Annotated[str, Field(..., description='ID of the patient', examples=['P001'])]
-    name: Annotated[str, Field(..., description='Name of the patient')]
-    city: Annotated[str, Field(..., description='City where the patient is living')]
-    age: Annotated[int, Field(..., gt=0, lt=120, description='Age of the patient')]
-    gender: Annotated[Literal['male', 'female', 'others'], Field(..., description='Gender of the patient')]
-    height: Annotated[float, Field(..., gt=0, description='Height of the patient in mtrs')]
-    weight: Annotated[float, Field(..., gt=0, description='Weight of the patient in kgs')]
-
-    @computed_field
-    @property
-    def bmi(self) -> float:
-        bmi = round(self.weight/(self.height**2),2)
-        return bmi
-    
-    @computed_field
-    @property
-    def verdict(self) -> str:
-
-        if self.bmi < 18.5:
-            return 'Underweight'
-        elif self.bmi < 25:
-            return 'Normal'
-        elif self.bmi < 30:
-            return 'Normal'
-        else:
-            return 'Obese'
-
-def save_data(data):
-    with open('patients.json', 'w') as f:
-        json.dump(data, f)
-
-class PatientUpdate(BaseModel):
-    name: Annotated[Optional[str], Field(default=None)]
-    city: Annotated[Optional[str], Field(default=None)]
-    age: Annotated[Optional[int], Field(default=None, gt=0)]
-    gender: Annotated[Optional[Literal['male', 'female']], Field(default=None)]
-    height: Annotated[Optional[float], Field(default=None, gt=0)]
-    weight: Annotated[Optional[float], Field(default=None, gt=0)]
-
-
+"""
+HTTP Methods:
+1. GET - To retrieve or display data.
+2. POST - To create new data.
+3. PUT - To update existing data.
+4. PATCH - To partially update data.
+5. DELETE - To delete data.
+"""
 @app.get("/")
-def hello():
-    return {'message':'Patient Management System API'}
+def greet():
+    return {"hello": "world"}
 
-@app.get('/about')
-def about():
-    return {'message': 'A fully functional API to manage your patient records'}
-
-@app.get('/view')
-def view():
-    data = load_data()
-
-    return data
-
-@app.get('/patient/{patient_id}')
-def view_patient(patient_id: str = Path(..., description='ID of the patient in the DB', example='P001')):
-
-    data = load_data()
-
-    if patient_id in data:
-        return data[patient_id]
-    raise HTTPException(status_code=404, detail='Patient not found')
-
-@app.get('/sort')
-def sort_patients(sort_by: str = Query(..., description='Sort on the basis of height, weight or bmi'), order: str = Query('asc', description='sort in asc or desc order')):
-
-    valid_fields = ['height', 'weight', 'bmi']
-
-    if sort_by not in valid_fields:
-        raise HTTPException(status_code=400, detail=f'Invalid field select from {valid_fields}')
+# Helper function
+def get_all():
+    with open("students.json","r")  as file:
+        return json.load(file)
     
-    if order not in ['asc', 'desc']:
-        raise HTTPException(status_code=400, detail='Invalid order select between asc and desc')
     
-    data = load_data()
+def save_data(data):
+    with open("students.json","w") as file:
+        json.dump(data,file,indent=4)
 
-    sort_order = True if order=='desc' else False
+@app.get("/students")
+def get_students():
+    return get_all()
 
-    sorted_data = sorted(data.values(), key=lambda x: x.get(sort_by, 0), reverse=sort_order)
+# Path parameter is something that you have to pass 
+@app.get("/student/{id}")
+def get_student(id:str = Path(...,description="this is required field")):
+    data = get_all()
+    if id not in data:
+        raise HTTPException(status_code=404, detail="Student not found")
 
-    return sorted_data
+    return data[id]
+
+'''
+Query parameter:-
+? -> after this the query is peresent in form of key value pair
+'''
+@app.get('/filter')
+def filter_student(course:str=Query(None)):
+    data = get_all()
+    if course is None:
+        return data
+    filtered={}
+    for student_id,info in data.items():
+        if info["course"].lower()==course.lower():
+            filtered[student_id]=info
+    return filtered
+
+SORT_FIELDS = ["marks","age","name"]
+SORT_ORDER = ["asc","desc"]
+@app.get("/sort")
+def sort_students(sort_by:str=Query(None),order:str=Query(None)):
+    if sort_by not in SORT_FIELDS:
+        raise HTTPException(status_code=404,detail="invalid sort")
+    if order not in SORT_ORDER:
+        raise HTTPException(status_code=404,detail="invalid order")
+    
+    data = get_all()
+
+    # step 1 - turn dictionary into a list
+    student = []
+    for student_id,info in data.items():
+        info["id"] = student_id
+        student.append(info)
+
+    #step 2 - sort list by choosen field
+    reverse = (order=='desc')
+    sorted_students = sorted(student,key=lambda s:s[sort_by],reverse=reverse)
+    
+    return sorted_students
+
+''' pagination - which page oyu want how many students(limit)'''
+@app.get("/paginate")
+def paginate_student(page:int=Query(1,ge=1,description="cant be negative"),limit:int=Query(1,ge=1,description="cant be negative")):
+    data = get_all()
+    # turn the dictionary into list with student id
+    student = []
+    for student_id,info in data.items():
+        info["id"] = student_id
+        student.append(info)
+    start = (page-1) * limit
+    end = start+limit
+    page_student = student[start:end]
+    total_students = len(student)
+
+    return {
+        "page":page,
+        "limit":limit,
+        "total_students":total_students
+    }
 
 
-@app.post('/create')
-def create_patient(patient: Patient):
+"""
+REQUEST BODY
 
+POST -> data comes in the BODY (a JSON Object sent with the request)
+
+
+When a function argument is a Pydantic Model, FastAPI reads it from the body
+and validates automatically, Bad Data -> 422
+"""
+class Student(BaseModel):
+    id: str = Field(..., examples=["S001"])
+    name: str = Field(..., min_length=2, max_length=50)
+    age: int = Field(..., gt=0, le=100)
+    course: str = Field(..., max_length=50)
+    marks: int = Field(..., ge=0, le=100)
+    email: EmailStr
+
+    @field_validator("name")
+    @classmethod
+    def check_name(cls, value):
+        if not value.replace(" ", "").isalpha():
+            raise ValueError("Name must contain only letters and spaces")
+        return value.title()
+
+    @computed_field
+    @property
+    def grade(self) -> str:
+        if self.marks >= 90:
+            return "A+"
+        elif self.marks >= 80:
+            return "A"
+        elif self.marks >= 70:
+            return "B"
+        elif self.marks >= 60:
+            return "C"
+        return "F"
+
+@app.post('/create',status_code=201)
+def create_student(student:Student):
+    data=get_all()
+    if student.id in data:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Student with Id '{student.id}' already exists"
+        )
+    data[student.id] = student.model_dump(exclude={"id","grade"})
+    save_data(data)
+    return {"messge":"student creates Successfully","student":student}
+
+
+class StudentUpdate(BaseModel):
+    name    : str | None = Field(None, min_length=2, max_length=50)
+    age     : int | None = Field(None, gt=0, lt=100)
+    course  : str | None = Field(None, max_length=50)
+    marks   : int | None = Field(None, ge=0, le=100)
+    email   : EmailStr | None = None
+
+
+@app.put("/update/{studen_id}")
+def update_student(student_update : StudentUpdate,
+    student_id : str = Path(..., description="The Id of the student", examples=["S001"])):
+    data = get_all()
+
+    if student_id not in data:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Student with Id '{student_id}' not found"
+        )
+    
+    #STEP1 : The student as it is right now.
+    existing = data[student_id]
+
+    #STEP2 : ONLY the fields the client actually sent
+    update = student_update.model_dump(exclude_unset=True)
  
-    data = load_data()
+    #STEP3: COPY the new value on the top of old one.
+    for key, value in update.items():
+        existing[key] = value
 
-    
-    if patient.id in data:
-        raise HTTPException(status_code=400, detail='Patient already exists')
+    #STEP4: Check the final student again
+    student = Student(id=student_id, **existing)
 
-    # model_dump converts pydantic object to dictionary
-    data[patient.id] = patient.model_dump(exclude=['id'])
+    data[student_id] = student.model_dump(exclude=["id", "grade"])
     save_data(data)
 
-    return JSONResponse(status_code=201, content={'message':'patient created successfully'})
+    return {"Message": "Student Updated Successfully", "student":student}
 
-@app.put('/edit/{patient_id}')
-def update_patient(patient_id: str, patient_update: PatientUpdate):
 
-    data = load_data()
+@app.delete('/delete/{student_id}')
+def delete_student(
+    student_id : str = Path(..., description="The Id of the student", examples=["S001"])
+):
+    data = get_all()
 
-    if patient_id not in data:
-        raise HTTPException(status_code=404, detail='Patient not found')
-    
-    existing_patient_info = data[patient_id]
+    if student_id not in data:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Student with id '{student_id}' not found"
+        )
 
-    updated_patient_info = patient_update.model_dump(exclude_unset=True)
-
-    for key, value in updated_patient_info.items():
-        existing_patient_info[key] = value
-
-    #existing_patient_info -> pydantic object -> updated bmi + verdict
-    existing_patient_info['id'] = patient_id
-    patient_pydandic_obj = Patient(**existing_patient_info)
-    #-> pydantic object -> dict
-    existing_patient_info = patient_pydandic_obj.model_dump(exclude='id')
-
-    # add this dict to data
-    data[patient_id] = existing_patient_info
-
-    # save data
+    del data[student_id]
     save_data(data)
 
-    return JSONResponse(status_code=200, content={'message':'patient updated'})
-
-@app.delete('/delete/{patient_id}')
-def delete_patient(patient_id: str):
-
-    # load data
-    data = load_data()
-
-    if patient_id not in data:
-        raise HTTPException(status_code=404, detail='Patient not found')
-    
-    del data[patient_id]
-
-    save_data(data)
-
-    return JSONResponse(status_code=200, content={'message':'patient deleted'})
+    return {"message": f"Student '{student_id}' deleted successfully"}
